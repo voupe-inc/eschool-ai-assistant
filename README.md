@@ -55,6 +55,7 @@ An AI-assisted, grounded school discovery service built for **Halvek Technologie
    | `ESCHOOL_SEARCH_PATH` | `/find-schools/search` | Public search endpoint path | 
    | `HTTP_TIMEOUT_SECONDS` | `12.0` | Timeout for upstream HTTP requests | 
    | `MAX_DETAIL_FETCHES` | `5` | Max school profile pages fetched per query for deep enrichment | 
+   | `LOG_LEVEL` | `INFO` | Logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`) | 
    | `USER_AGENT` | `EschoolParentAssistant/1.0 (+reference-search)` | HTTP User-Agent header | 
    | `LLM_API_KEY` | `""` | Optional API key for LLM structured extraction fallback | 
    | `LLM_MODEL` | `gpt-4o-mini` | Model used when `LLM_API_KEY` is configured (`.env.example` ships with `gemini-2.5-flash` and Google's OpenAI-compatible endpoint) | 
@@ -74,6 +75,18 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 * **Interactive API Docs (Swagger UI):** `http://localhost:8000/docs`
 
 * **Chat Search Endpoint:** `POST http://localhost:8000/chat`
+
+### Logging and Request Tracing
+
+Every request gets a correlation id (taken from an incoming `X-Request-ID` header, otherwise generated) that appears in every log line and in the `X-Request-ID` response header, so one parent's request can be followed across all layers:
+
+```
+2026-11-30 22:40:01,120 INFO app.pipeline.orchestrator [a1b2c3d4e5f6] Criteria: level=secondary area=None max_fees=1200000 budget_mode=strict_max turn=1
+2026-11-30 22:40:01,640 INFO app.adapters.eschool_client [a1b2c3d4e5f6] eschool search ok: filters=['max_fees', 'q'] status=200 in 512 ms, 2 parsed (site reports 6)
+2026-11-30 22:40:01,652 INFO app.main [a1b2c3d4e5f6] POST /chat -> 200 in 538 ms
+```
+
+Logs record criteria, timings, result counts, grounding note codes and failures (rejected input, upstream errors, LLM fallback). The parent's message text is not logged at `INFO` level.
 
 ### Running with Docker Compose
 
