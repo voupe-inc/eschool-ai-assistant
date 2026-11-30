@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     eschool_search_path: str = "/find-schools/search"
     http_timeout_seconds: float = 12.0
     max_detail_fetches: int = 5
+    log_level: str = "INFO"
     user_agent: str = "EschoolParentAssistant/1.0 (+reference-search)"
 
     # LLM settings (for Layer 2 structured extraction)

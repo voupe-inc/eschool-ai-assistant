@@ -1,10 +1,14 @@
+import logging
 import re
+import time
 from urllib.parse import parse_qs, urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup, Tag
 
 from app.config import settings
 from app.schemas import FeeItem, SchoolRecord, SearchCriteria
+
+logger = logging.getLogger(__name__)
 
 _COUNT_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+schools?(?!\s+selected)", re.IGNORECASE)
 _AMOUNT_TOKEN_RE = re.compile(
@@ -393,11 +397,20 @@ class EschoolClient:
                 params["accomadation"] = accommodation_map[criteria.boarding_type]
 
         search_url = f"{settings.eschool_base_url.rstrip('/')}{settings.eschool_search_path}"
+        started = time.perf_counter()
         resp = await self._client.get(search_url, params=params)
         resp.raise_for_status()
 
         actual_url = str(resp.url)
         total_reported, records = parse_search_results(resp.text, settings.eschool_base_url, actual_url)
+        logger.info(
+            "eschool search ok: filters=%s status=%s in %.0f ms, %d parsed (site reports %d)",
+            sorted(params),
+            resp.status_code,
+            (time.perf_counter() - started) * 1000,
+            len(records),
+            total_reported,
+        )
 
         for record in records[: settings.max_detail_fetches]:
             if not record.detail_url:
@@ -406,7 +419,8 @@ class EschoolClient:
                 detail_resp = await self._client.get(record.detail_url)
                 detail_resp.raise_for_status()
                 enrich_school_from_detail(record, detail_resp.text, str(detail_resp.url))
-            except httpx.HTTPError:
+            except httpx.HTTPError as exc:
+                logger.warning("eschool detail fetch failed for %s (%s)", record.detail_url, exc.__class__.__name__)
                 continue
 
         return total_reported, records, actual_url

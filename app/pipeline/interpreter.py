@@ -1,8 +1,11 @@
+import logging
 import re
 from openai import AsyncOpenAI
 
 from app.config import settings
 from app.schemas import BudgetMode, FollowUpOption, SearchCriteria
+
+logger = logging.getLogger(__name__)
 
 _GREETING_RE = re.compile(
     r"^\s*(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening)|yo|sup|thanks?|thank\s+you)[!.?\s]*$",
@@ -313,7 +316,10 @@ async def interpret_query(
         or (base.county_or_division is None and ("division" in query.lower() or "county" in query.lower()))
     )
     if not needs_llm_assist or client is None:
+        logger.debug("LLM assist not needed or not configured; using rule-based criteria")
         return base
+
+    logger.info("Rule-based criteria incomplete; asking LLM (%s) for structured extraction", settings.llm_model)
 
     system_prompt = (
         "You extract structured search filters for Uganda's eschool.ug directory. "
@@ -339,8 +345,11 @@ async def interpret_query(
             clarification, options = _build_bounded_follow_up(parsed, search_now=search_now)
             parsed.clarification_needed = clarification
             parsed.suggested_options = options
+            logger.info("LLM extraction succeeded")
             return parsed
-    except Exception:
-        pass
+        logger.warning("LLM returned no parsed criteria; using rule-based criteria")
+    except Exception as exc:
+        logger.warning("LLM extraction failed (%s); using rule-based criteria", exc.__class__.__name__)
+        logger.debug("LLM extraction error details", exc_info=True)
 
     return base

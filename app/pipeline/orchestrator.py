@@ -1,3 +1,5 @@
+import logging
+
 import httpx
 
 from app.adapters.eschool_client import EschoolClient
@@ -6,6 +8,9 @@ from app.pipeline.input_guard import sanitize_query
 from app.pipeline.interpreter import interpret_query, is_greeting_only
 from app.pipeline.presenter import format_grounded_reply
 from app.schemas import ChatResponse, FollowUpOption, GroundingNote, SearchCriteria
+
+
+logger = logging.getLogger(__name__)
 
 
 def _greeting_response(session_id: str | None = None) -> ChatResponse:
@@ -52,6 +57,7 @@ class SearchPipelineOrchestrator:
 
         # Tier 0: Contained greeting response
         if not pending_criteria and is_greeting_only(clean_query):
+            logger.info("Greeting detected; skipping search")
             return _greeting_response(session_id=session_id)
 
         # Layer 2: Structured Criteria Extraction
@@ -61,8 +67,18 @@ class SearchPipelineOrchestrator:
             search_now=search_now,
         )
 
+        logger.info(
+            "Criteria: level=%s area=%s max_fees=%s budget_mode=%s turn=%s",
+            criteria.level,
+            criteria.district_or_area,
+            criteria.max_fees_ugx,
+            criteria.budget_mode.value,
+            criteria.turn_count,
+        )
+
         # Bounded follow-up gate when key slots are missing
         if criteria.clarification_needed and not search_now:
+            logger.info("Asking a clarifying question before searching")
             option_lines = "\n".join(f"- **{opt.label}**" for opt in criteria.suggested_options)
             reply = (
                 f"{criteria.clarification_needed}\n\n{option_lines}"
@@ -88,6 +104,7 @@ class SearchPipelineOrchestrator:
         try:
             total_reported, schools, actual_url = await self._client.search_schools(criteria)
         except httpx.HTTPError as exc:
+            logger.warning("Search against eschool.ug failed (%s)", exc.__class__.__name__)
             error_note = GroundingNote(
                 code="UPSTREAM_UNAVAILABLE",
                 message=(
@@ -117,6 +134,11 @@ class SearchPipelineOrchestrator:
         )
 
         # Layer 5: Parent-Friendly Grounded Presentation
+        logger.info(
+            "Grounded %d school(s); notes=%s",
+            len(grounded.schools),
+            [n.code for n in grounded.notes],
+        )
         reply = format_grounded_reply(grounded)
 
         return ChatResponse(

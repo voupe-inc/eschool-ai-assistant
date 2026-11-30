@@ -1,11 +1,17 @@
+import logging
+import time
 from contextlib import asynccontextmanager
 from uuid import uuid4
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.adapters.eschool_client import EschoolClient
 from app.config import settings
+from app.logging_config import configure_logging, request_id_var
 from app.pipeline.orchestrator import SearchPipelineOrchestrator
 from app.schemas import ChatRequest, ChatResponse, SearchCriteria
+
+configure_logging(settings.log_level)
+logger = logging.getLogger(__name__)
 
 _SESSION_STATE: dict[str, SearchCriteria] = {}
 
@@ -21,6 +27,24 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid4().hex[:12]
+    token = request_id_var.set(request_id)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        logger.info("%s %s -> %s in %.0f ms", request.method, request.url.path, response.status_code, elapsed_ms)
+        response.headers["X-Request-ID"] = request_id
+        return response
+    except Exception:
+        logger.exception("%s %s failed with an unhandled error", request.method, request.url.path)
+        raise
+    finally:
+        request_id_var.reset(token)
 
 
 @app.get("/health")

@@ -1,5 +1,8 @@
+import logging
 import re
 from fastapi import HTTPException, status
+
+logger = logging.getLogger(__name__)
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MULTI_SPACE_RE = re.compile(r"\s+")
@@ -28,6 +31,7 @@ def sanitize_query(raw_text: str) -> str:
         )
 
     if len(cleaned) > 500:
+        logger.warning("Rejected query: too long (%d characters)", len(cleaned))
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Query is too long; please keep it under 500 characters.",
@@ -35,6 +39,7 @@ def sanitize_query(raw_text: str) -> str:
 
     for pattern in _INJECTION_PATTERNS:
         if pattern.search(cleaned):
+            logger.warning("Rejected query: matched an unsupported-instruction pattern")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Query contains unsupported instructions. Please describe the school you are looking for.",
