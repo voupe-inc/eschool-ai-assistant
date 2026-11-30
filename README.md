@@ -14,10 +14,11 @@ An AI-assisted, grounded school discovery service built for **Halvek Technologie
 
 ### Local Installation
 
-1. **Unpack or clone the repository and navigate into the project root:**
+1. **Clone the repository and navigate into the project root:**
 
    ```
-   cd eschool-agent
+   git clone https://github.com/voupe-inc/eschool-ai-assistant.git
+   cd eschool-ai-assistant
    
    ```
 
@@ -56,7 +57,7 @@ An AI-assisted, grounded school discovery service built for **Halvek Technologie
    | `MAX_DETAIL_FETCHES` | `5` | Max school profile pages fetched per query for deep enrichment | 
    | `USER_AGENT` | `EschoolParentAssistant/1.0 (+reference-search)` | HTTP User-Agent header | 
    | `LLM_API_KEY` | `""` | Optional API key for LLM structured extraction fallback | 
-   | `LLM_MODEL` | `gpt-4o-mini` | Model used when `LLM_API_KEY` is configured | 
+   | `LLM_MODEL` | `gpt-4o-mini` | Model used when `LLM_API_KEY` is configured (`.env.example` ships with `gemini-2.5-flash` and Google's OpenAI-compatible endpoint) | 
    | `LLM_BASE_URL` | `None` | Optional custom OpenAI-compatible base URL | 
 
 ### Running the API Server
@@ -145,7 +146,7 @@ During inspection of `eschool.ug`, several real-world integration constraints we
 
 * **Separation of Concerns:** AI/NLP interpretation is isolated strictly within Layer 2 (`interpreter.py`), outputting a validated Pydantic contract (`SearchCriteria`). Layers 3–5 operate deterministically on verified HTML data, preventing the LLM from hallucinating school names, fees, or admission statuses.
 
-* **Zero-Hallucination Grounding:** By separating `SchoolRecord` extraction from presentation and attaching explicit `GroundingNote` objects, the assistant never claims a school satisfies an unverified criterion.
+* **Grounded School Data:** School names, fees, contacts and source URLs come only from parsed `eschool.ug` HTML. By separating `SchoolRecord` extraction from presentation and attaching explicit `GroundingNote` objects, the assistant never claims a school satisfies a criterion it could not verify. The LLM is used only to propose search filters; it never writes school facts. When the LLM path runs, its parsed filters (including any fee cap) are used as returned, which is a known limitation listed in section F.
 
 * **Low Latency & Cost Efficiency:** Handling clear patterns deterministically avoids unnecessary LLM round-trips on straightforward queries while still supporting LLM structured extraction when configured.
 
@@ -161,15 +162,19 @@ During inspection of `eschool.ug`, several real-world integration constraints we
 
 ### F. What I Would Improve With More Time
 
-1. **Graceful Upstream Error Handling on Search Requests:** Wrap the primary `/find-schools/search` HTTP call in `try/except httpx.HTTPError` so upstream timeouts or `5xx` outages return a structured `502`/`503` or grounded degradation message instead of an unhandled server error.
+1. **Upstream Resilience:** A failed search request already returns a grounded `UPSTREAM_UNAVAILABLE` note instead of crashing, and failed detail-page fetches are skipped. Next steps are retries with backoff for transient errors and an HTTP `502`/`503` status for outages, so callers can tell a degraded reply from a normal one.
 
-2. **Full Alignment with `eschool.ug` Query Parameters:** Support `location`, `county` (administrative division), and `min_fees` alongside `district` and `max_fees`, plus add `admission_class` (`S1`, `P1`, etc.) and `min_fees_ugx` to `SearchCriteria`.
+2. **Remaining Query Alignment with `eschool.ug`:** `min_fees`, `location` and `county` are already passed to the search endpoint. Target admission class (`S1`, `P1`, etc.) is captured in `SearchCriteria` and checked during grounding, but the public search form does not filter on it, so it cannot be applied upstream.
 
-3. **LLM Extraction for Complex Multi-Constraint Queries:** Trigger LLM structured extraction whenever a query contains rich multi-clause constraints (e.g., sub-divisions, target entry class, admission status, or flexible budget nuance) rather than only when `level`, `max_fees_ugx`, and `district_or_area` are all empty.
+3. **Trust Boundary for Numbers from the LLM:** When LLM extraction runs, its fee cap replaces the one parsed by the deterministic rules. I would keep rule-parsed numbers whenever they exist, and use the LLM only to fill fields the rules left empty.
 
-4. **Persistent Session Store & Caching:** Replace the in-memory `_SESSION_STATE` dictionary with Redis (with TTL) and cache parsed school detail pages briefly to avoid redundant scraping across consecutive parent queries.
+4. **LLM Extraction for Complex Multi-Constraint Queries:** Trigger LLM structured extraction for rich multi-clause queries (sub-divisions, entry class, budget nuance), not only when `level`, `max_fees_ugx` and `district_or_area` are all empty.
 
-5. **Per-School Match Rationale in Presentation:** Explicitly display a *"Why it matches / What to verify"* bullet under each school card comparing the parent's requested criteria against verified vs. unverified fields.
+5. **Persistent Session Store and Caching:** Replace the in-memory `_SESSION_STATE` dictionary (no expiry, single process only) with Redis and a TTL, and briefly cache parsed school pages so consecutive queries do not re-scrape the site.
+
+6. **Feedback Loop and Scope Control:** Add a "was this helpful?" rating with an option to reach an administrator on a thumbs-down, recorded for measuring answer quality, and refuse clearly off-topic requests before spending any model tokens.
+
+7. **Per-School Match Rationale:** Show a "Why it matches / What to verify" line under each school comparing the parent's criteria against verified and unverified fields.
 
 ## 3. Demonstration Examples
 
